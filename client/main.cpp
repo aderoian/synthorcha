@@ -7,6 +7,8 @@
 #include "llama.h"
 #include "agent.h"
 #include "model.h"
+#include "tool.h"
+#include "tools/weather.hpp"
 
 static void print_usage(int, char ** argv) {
     printf("\nexample usage:\n");
@@ -85,11 +87,18 @@ int main(const int argc, char ** argv) {
     // load dynamic backends
     ggml_backend_load_all();
 
+    // load default tools
+    synthorcha::ToolManager *tool_manager = synthorcha::getToolManager();
+    tool_manager->registerTool(std::make_shared<synthorcha::WeatherTool>());
+
     // initialize the model
     synthorcha::Agent chat(model_path, ngl, n_ctx);
     chat.agent_sampler_chain_add(llama_sampler_init_min_p(0.05f, 1));
     chat.agent_sampler_chain_add(llama_sampler_init_temp(0.8f));
     chat.agent_sampler_chain_add(llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
+
+    chat.register_tools(synthorcha::getToolManager()->getTools());
+    chat.set_system_message("You are a helpful assistant.");
 
     while (true) {
         // get user input
@@ -101,8 +110,9 @@ int main(const int argc, char ** argv) {
             break;
         }
 
-        std::string response = chat.prompt(user).value_or("Sorry, I couldn't generate a response.");
-        printf("\033[34m%s\033[0m\n", response.c_str());
+        std::optional<synthorcha::ChatMessage> response;
+        response = chat.prompt(user);
+        printf("\033[34m%s\033[0m\n", response ? response->content.c_str() : "[no response]");
     }
 
     synthorcha::unload_model_manager();

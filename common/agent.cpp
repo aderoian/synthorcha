@@ -1,6 +1,6 @@
-#include <cstring>
-
+#include "chat.h"
 #include "model.h"
+#include "tool.h"
 #include "agent.h"
 
 namespace synthorcha {
@@ -20,14 +20,10 @@ namespace synthorcha {
         }
         
         this->sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
-
-        formatted_history = std::vector<char>(llama_n_ctx(this->context));
+        this->parser_params = {true, true};
     }
 
     Agent::~Agent() {
-        for (auto &[role, content] : message_history) {
-            free(const_cast<char *>(content));
-        }
         llama_sampler_free(this->sampler);
         llama_free(this->context);
     }
@@ -36,40 +32,39 @@ namespace synthorcha {
         llama_sampler_chain_add(this->sampler, chained_sampler);
     }
 
-    std::optional<std::string> Agent::prompt(const std::string &prompt) {
-        const char * tmpl = llama_model_chat_template(model, nullptr);
-
-        // add the user input to the message list and format it
-        message_history.push_back({"user", strdup(prompt.c_str())});
-        int new_len = llama_chat_apply_template(tmpl, message_history.data(), message_history.size(), true, formatted_history.data(), formatted_history.size());
-        if (new_len > static_cast<int>(formatted_history.size())) {
-            formatted_history.resize(new_len);
-            new_len = llama_chat_apply_template(tmpl, message_history.data(), message_history.size(), true, formatted_history.data(), formatted_history.size());
-        }
-        if (new_len < 0) {
-            fprintf(stderr, "failed to apply the chat template\n");
-            return std::nullopt;
+    std::optional<ChatMessage> Agent::prompt_system(const std::string &prompt) {
+        if (this->system_message.content.empty() || !this->conversation_history.empty()) {
+            return std::nullopt; // System message can only be set once and must be the first message in the conversation
         }
 
-        // remove previous messages to obtain the prompt to generate the response
-        const std::string userMessage(formatted_history.begin() + history_length, formatted_history.begin() + new_len);
+        ChatMessage userMessage = {ChatRole::User, prompt, ""};
 
-        // generate a response
-        try {
-            const std::string response = generate(userMessage);
+        // Parse tools once from OpenAI-compatible JSON and cache them
+        // if (!this->registered_tools.empty() && this->inputs.tools.empty()) {
+        //     json toolsJson = tool_list_to_json(this->registered_tools);
+        //     try {
+        //         const nlohmann::ordered_json tools_def = nlohmann::ordered_json::parse(toolsJson.dump());
+        //         this->inputs.tools = common_chat_tools_parse_oaicompat(tools_def);
+        //     } catch (const std::exception &e) {
+        //         fprintf(stderr, "failed to parse tools JSON: %s\n", e.what());
+        //     }
+        // }
 
-            message_history.push_back({"assistant", strdup(response.c_str())});
-            history_length = llama_chat_apply_template(tmpl, message_history.data(), message_history.size(), false, nullptr, 0);
-            if (history_length < 0) {
-                throw AgentGenerationException("Failed to apply the chat template to update the history length");
-            }
+        this->conversation_history.push_back(this->system_message);
+        this->conversation_history.push_back(userMessage);
 
-            // add the response to the messages
-            return message_history[message_history.size() - 1].content;
-        } catch (const AgentGenerationException &e) {
-            fprintf(stderr, "generation error: %s\n", e.what());
-            return std::nullopt;
+        return message_impl(chat_message_format_batch(this->parser_params, this->conversation_history));
+    }
+
+    std::optional<ChatMessage> Agent::prompt(const std::string &prompt) {
+        if (this->conversation_history.empty()) {
+            // If the system message hasn't been set yet, treat the first prompt as a system message
+            return prompt_system(prompt);
         }
+
+        const ChatMessage userMessage = {ChatRole::User, prompt, ""};
+        const std::string formattedPrompt = chat_message_format_single(this->parser_params, this->conversation_history, userMessage);
+        return message_impl(formattedPrompt);
     }
 
     std::string Agent::generate(const std::string &prompt) const {
@@ -79,7 +74,7 @@ namespace synthorcha {
         const bool is_first = llama_memory_seq_pos_max(llama_get_memory(context), 0) == -1;
 
         // tokenize the prompt
-        const int n_prompt_tokens = -llama_tokenize(vocab, prompt.c_str(), prompt.size(), NULL, 0, is_first, true);
+        const int n_prompt_tokens = -llama_tokenize(vocab, prompt.c_str(), prompt.size(), nullptr, 0, is_first, true);
         std::vector<llama_token> prompt_tokens(n_prompt_tokens);
         if (llama_tokenize(vocab, prompt.c_str(), prompt.size(), prompt_tokens.data(), prompt_tokens.size(), is_first, true) < 0) {
             throw AgentGenerationException("Failed to tokenize the prompt");
@@ -115,8 +110,8 @@ namespace synthorcha {
             }
 
             std::string piece(buf, n);
-            printf("%s", piece.c_str());
-            fflush(stdout);
+            // printf("%s", piece.c_str());
+            // fflush(stdout);
             response += piece;
 
             // prepare the next batch with the sampled token
@@ -125,4 +120,63 @@ namespace synthorcha {
 
         return response;
     }
+
+    std::string extract_between(const std::string &text, const std::string &start_tag, const std::string &end_tag) {
+        size_t start = text.find(start_tag);
+        if (start == std::string::npos) return "";
+        start += start_tag.length();
+        size_t end = text.find(end_tag, start);
+        if (end == std::string::npos) return "";
+        return text.substr(start, end - start);
+    }
+
+    std::optional<ChatMessage> Agent::message_impl(const std::string &formattedPrompt) {
+        try {
+            std::string response = generate(formattedPrompt);
+
+            ChatMessage assistant_msg;
+            assistant_msg.role = ChatRole::Assistant;
+
+            try {
+                // Let llama.cpp's chat parser interpret tool calls / reasoning from the raw response
+                assistant_msg = chat_message_parse(response, false, this->parser_params);
+            } catch (const std::exception &e) {
+                fprintf(stderr, "failed to parse assistant response, falling back to raw content: %s\n", e.what());
+                assistant_msg.content = response;
+            }
+
+            this->conversation_history.push_back(assistant_msg);
+
+            return assistant_msg;
+        } catch (const AgentGenerationException &e) {
+            fprintf(stderr, "generation error: %s\n", e.what());
+            return std::nullopt;
+        }
+    }
+
+    // std::optional<ChatMessage> Agent::message_tool(const common_chat_tool_call &call) {
+    //     const auto tool = getToolManager()->getTool(call.name);
+    //     if (!tool) {
+    //         throw std::runtime_error("Tool not found: " + call.name);
+    //     }
+    //
+    //     // Execute the tool and capture its output as the content of the tool response message
+    //     ChatMessage toolResponse;
+    //     toolResponse.role = "tool";
+    //     toolResponse.content = tool->execute(json::parse(call.arguments));
+    //
+    //     this->inputs.add_generation_prompt = false;
+    //     std::string fmt_past_msg = common_chat_templates_apply(this->chat_templates.get(), this->inputs).prompt;
+    //
+    //     // format chat with new_msg
+    //     this->inputs.messages.push_back(toolResponse);
+    //
+    //     this->inputs.add_generation_prompt = true;
+    //     auto fmt_new_msg = common_chat_templates_apply(this->chat_templates.get(), this->inputs).prompt;
+    //
+    //     // get the diff part
+    //     const std::string formattedPrompt = fmt_new_msg.substr(fmt_past_msg.size(), fmt_new_msg.size() - fmt_past_msg.size());
+    //
+    //     return message_impl(formattedPrompt);
+    // }
 }

@@ -7,22 +7,26 @@
 #include <vector>
 
 #include "llama.h"
+#include "chat.h"
+
+#include "tool.h"
 
 struct llama_context;
 
 namespace synthorcha {
     class Agent {
-        std::string model_path;
+        // Model and inference state
+        std::string    model_path;
         llama_context *context;
         llama_sampler *sampler;
+        llama_model   *model;
 
-        llama_model *model;
-        std::vector<llama_chat_message> message_history;
-        std::vector<char> formatted_history;
-        uint32_t history_length = 0;
+        ChatMessage                        system_message;
+        std::vector<std::shared_ptr<Tool>> registered_tools;
+        std::vector<ChatMessage>           conversation_history;
+        ChatParameters                     parser_params;
 
     public:
-
         class AgentGenerationException : public std::runtime_error {
         public:
             explicit AgentGenerationException(const std::string &message) : std::runtime_error(message) {}
@@ -39,15 +43,32 @@ namespace synthorcha {
          */
         void agent_sampler_chain_add(llama_sampler *chained_sampler) const;
 
+        void register_tool(const std::shared_ptr<Tool> &tool) {
+            this->registered_tools.push_back(tool);
+        }
+
+        void register_tools(const std::vector<std::shared_ptr<Tool>> &tools) {
+            for (const auto &tool : tools) {
+                register_tool(tool);
+            }
+        }
+
+        void set_system_message(const std::string &sys_msg) {
+            this->system_message = ChatMessage{ChatRole::System, sys_msg, ""};
+        }
+
         /**
-         * Generate a response from the agent given a prompt.
+         * Sends a user message and generates a response from the agent.
          *
          * @param prompt The input prompt to generate a response for.
-         * @return The generated response as a string.
+         * @return The generated response as a string. Returns std::nullopt if there was an error during generation.
          */
-        std::optional<std::string> prompt(const std::string &prompt);
+        std::optional<ChatMessage> prompt(const std::string &prompt);
     private:
+        std::optional<ChatMessage> prompt_system(const std::string &prompt);
         std::string generate(const std::string &prompt) const;
+        std::optional<ChatMessage> message_impl(const std::string &formattedPrompt);
+        //std::optional<common_chat_msg> message_tool(const common_chat_tool_call &call);
     };
 }
 
