@@ -1,7 +1,7 @@
 #ifndef __SYNTHORCHA_WEATHER_TOOL_H__
 #define __SYNTHORCHA_WEATHER_TOOL_H__
 
-#include "tool.h"
+#include "../include/tool.h"
 
 namespace synthorcha {
     class WeatherTool : public Tool {

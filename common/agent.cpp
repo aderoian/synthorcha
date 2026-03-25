@@ -3,6 +3,8 @@
 #include "tool.h"
 #include "agent.h"
 
+#include "sandbox.h"
+
 namespace synthorcha {
     Agent::Agent(const std::string &model_path, const int n_gpu_layers, const uint32_t n_ctx) {
         this->model_path = model_path;
@@ -45,7 +47,7 @@ namespace synthorcha {
 
         // Parse tools once from OpenAI-compatible JSON and cache them
         if (!this->registered_tools.empty() && this->parser_params.tools.empty()) {
-            const json toolsJson = tool_list_to_json(this->registered_tools);
+            const json toolsJson = tool_map_to_json(this->registered_tools);
             try {
                 const json tools_def = json::parse(toolsJson.dump());
                 this->parser_params.tools = chat_parse_tools_oaicompat(tools_def);
@@ -120,8 +122,8 @@ namespace synthorcha {
             }
 
             std::string piece(buf, n);
-            // printf("%s", piece.c_str());
-            // fflush(stdout);
+            printf("%s", piece.c_str());
+            fflush(stdout);
             response += piece;
 
             // prepare the next batch with the sampled token
@@ -161,14 +163,9 @@ namespace synthorcha {
                 std::optional<ChatMessage> toolResponse;
                 for (const auto &toolCall: assistant_msg.toolCalls) {
                     toolResponse = message_tool(toolCall);
-                    if (toolResponse) {
-                        this->conversation_history.push_back(*toolResponse);
-                    } else {
-                        fprintf(stderr, "Tool call failed for tool '%s' with arguments '%s'\n", toolCall.name.c_str(),
-                                toolCall.arguments.c_str());
-                    }
                 }
 
+                // TODO: Proper support for parallel tool calls instead of just taking the last one
                 return *toolResponse;
             }
 
@@ -180,20 +177,43 @@ namespace synthorcha {
     }
 
     std::optional<ChatMessage> Agent::message_tool(const ChatToolCall &call) {
-        const auto tool = getToolManager()->getTool(call.name);
-        if (!tool) {
-            throw std::runtime_error("Tool not found: " + call.name);
+        std::shared_ptr<Tool> tool;
+
+        if (this->registered_tools.find(call.name) != this->registered_tools.end()) {
+            tool = this->registered_tools.at(call.name);
         }
 
         // Execute the tool and capture its output as the content of the tool response message
         ChatMessage toolResponse = {
             .role = ChatRole::Tool,
-            .content = tool->execute(json::parse(call.arguments)),
+            .content = call_tool(tool, call),
             .reasoning = ""
         };
 
         const std::string formattedPrompt = chat_message_format_single(this->parser_params, this->conversation_history,
                                                                        toolResponse);
         return message_impl(formattedPrompt);
+    }
+
+    std::string Agent::call_tool(const std::shared_ptr<Tool> &tool, const ChatToolCall &call) {
+        return tool->execute(json::parse(call.arguments));
+    }
+
+    SandboxedAgent::SandboxedAgent(const std::string &model_path, const int n_gpu_layers, const uint32_t n_ctx,
+                                   std::shared_ptr<Sandbox> sandbox) : Agent(model_path, n_gpu_layers, n_ctx) {
+        this->sandbox = std::move(sandbox);
+        this->sandbox->initialize();
+    }
+
+    void SandboxedAgent::set_system_message(const std::string &sys_msg) {
+        this->system_message = ChatMessage{
+            .role = ChatRole::System,
+            .content = this->sandbox->get_system_message_prefix() + sys_msg + "\n\n",
+            .reasoning = ""
+        };
+    }
+
+    std::string SandboxedAgent::call_tool(const std::shared_ptr<Tool> &tool, const ChatToolCall &call) {
+        return tool->execute_sandboxed(this->sandbox, json::parse(call.arguments));
     }
 }

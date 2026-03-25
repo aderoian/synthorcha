@@ -93,8 +93,12 @@ int main(const int argc, char ** argv) {
     tool_manager->registerTool(std::make_shared<synthorcha::WeatherTool>());
     tool_manager->registerTool(std::make_shared<synthorcha::BasicFileOperation>());
 
+    // initialize sandbox
+    std::shared_ptr<synthorcha::DirectoryBasedSandbox> sandbox = std::make_shared<synthorcha::DirectoryBasedSandbox>("./sandbox", false);
+    sandbox->register_tool(tool_manager->getTool("file_operation"));
+
     // initialize the model
-    synthorcha::Agent chat(model_path, ngl, n_ctx);
+    synthorcha::SandboxedAgent chat(model_path, ngl, n_ctx, sandbox);
     chat.agent_sampler_chain_add(llama_sampler_init_min_p(0.05f, 1));
     chat.agent_sampler_chain_add(llama_sampler_init_temp(0.8f));
     chat.agent_sampler_chain_add(llama_sampler_init_dist(LLAMA_DEFAULT_SEED));

@@ -1,16 +1,27 @@
-add_library(synthorcha_common
-        tools/weather.hpp
-        agent.h
+set (SOURCE_FILES
         agent.cpp
-        chat.h
         chat.cpp
-        model.h
         model.cpp
-        tool.h
+        sandbox.cpp
         tool.cpp
 )
 
-target_include_directories(synthorcha_common PUBLIC .)
+set (HEADER_FILES
+        include/tools/weather.hpp
+        include/tools/file.hpp
+        include/agent.h
+        include/chat.h
+        include/model.h
+        include/sandbox.h
+        include/tool.h
+)
+
+add_library(synthorcha_common
+        ${SOURCE_FILES}
+        ${HEADER_FILES}
+)
+
+target_include_directories(synthorcha_common PUBLIC ./include)
 
 target_link_libraries(synthorcha_common PUBLIC llama common)
 target_include_directories(synthorcha_common PUBLIC
