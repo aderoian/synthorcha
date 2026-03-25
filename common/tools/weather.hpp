@@ -11,16 +11,16 @@ namespace synthorcha {
 
         json schema() const override {
             return {
-                    {"type", "object"},
-                    {"properties", {{"city", {{"type", "string"}, {"description", "City name"}}}}},
-                    {"required", {"city"}}
+                {"type", "object"},
+                {"properties", {{"city", {{"type", "string"}, {"description", "City name"}}}}},
+                {"required", {"city"}}
             };
         }
 
-        std::string execute(const json& args) override {
+        std::string execute(const json &args) override {
             std::string city = args.value("city", "unknown");
             // Dummy implementation: Replace with API call if needed
-            return "The weather in " + city + " is 15°C and cloudy.";
+            return "15°C and cloudy.";
         }
     };
 }

@@ -16,23 +16,25 @@ struct llama_context;
 namespace synthorcha {
     class Agent {
         // Model and inference state
-        std::string    model_path;
+        std::string model_path;
         llama_context *context;
         llama_sampler *sampler;
-        llama_model   *model;
+        llama_model *model;
 
-        ChatMessage                        system_message;
-        std::vector<std::shared_ptr<Tool>> registered_tools;
-        std::vector<ChatMessage>           conversation_history;
-        ChatParameters                     parser_params;
+        ChatMessage system_message;
+        std::vector<std::shared_ptr<Tool> > registered_tools;
+        std::vector<ChatMessage> conversation_history;
+        ChatParameters parser_params;
 
     public:
         class AgentGenerationException : public std::runtime_error {
         public:
-            explicit AgentGenerationException(const std::string &message) : std::runtime_error(message) {}
+            explicit AgentGenerationException(const std::string &message) : std::runtime_error(message) {
+            }
         };
 
         Agent(const std::string &model_path, int n_gpu_layers, uint32_t n_ctx);
+
         ~Agent();
 
         /**
@@ -47,8 +49,8 @@ namespace synthorcha {
             this->registered_tools.push_back(tool);
         }
 
-        void register_tools(const std::vector<std::shared_ptr<Tool>> &tools) {
-            for (const auto &tool : tools) {
+        void register_tools(const std::vector<std::shared_ptr<Tool> > &tools) {
+            for (const auto &tool: tools) {
                 register_tool(tool);
             }
         }
@@ -64,11 +66,15 @@ namespace synthorcha {
          * @return The generated response as a string. Returns std::nullopt if there was an error during generation.
          */
         std::optional<ChatMessage> prompt(const std::string &prompt);
+
     private:
         std::optional<ChatMessage> prompt_system(const std::string &prompt);
+
         std::string generate(const std::string &prompt) const;
+
         std::optional<ChatMessage> message_impl(const std::string &formattedPrompt);
-        //std::optional<common_chat_msg> message_tool(const common_chat_tool_call &call);
+
+        std::optional<ChatMessage> message_tool(const ChatToolCall &call);
     };
 }
 

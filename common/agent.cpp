@@ -11,16 +11,19 @@ namespace synthorcha {
         if (!this->model) {
             throw std::runtime_error("Failed to load model from path: " + model_path);
         }
-        
+
         llama_context_params ctx_params = llama_context_default_params();
         ctx_params.n_ctx = n_ctx;
         this->context = llama_init_from_model(this->model, ctx_params);
         if (!this->context) {
             throw std::runtime_error("Failed to create llama_context from model");
         }
-        
+
         this->sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
-        this->parser_params = {true, true};
+        this->parser_params = {
+            .addGenPrompt = true,
+            .enableThinking = true
+        };
     }
 
     Agent::~Agent() {
@@ -34,21 +37,22 @@ namespace synthorcha {
 
     std::optional<ChatMessage> Agent::prompt_system(const std::string &prompt) {
         if (this->system_message.content.empty() || !this->conversation_history.empty()) {
-            return std::nullopt; // System message can only be set once and must be the first message in the conversation
+            return std::nullopt;
+            // System message can only be set once and must be the first message in the conversation
         }
 
         ChatMessage userMessage = {ChatRole::User, prompt, ""};
 
         // Parse tools once from OpenAI-compatible JSON and cache them
-        // if (!this->registered_tools.empty() && this->inputs.tools.empty()) {
-        //     json toolsJson = tool_list_to_json(this->registered_tools);
-        //     try {
-        //         const nlohmann::ordered_json tools_def = nlohmann::ordered_json::parse(toolsJson.dump());
-        //         this->inputs.tools = common_chat_tools_parse_oaicompat(tools_def);
-        //     } catch (const std::exception &e) {
-        //         fprintf(stderr, "failed to parse tools JSON: %s\n", e.what());
-        //     }
-        // }
+        if (!this->registered_tools.empty() && this->parser_params.tools.empty()) {
+            const json toolsJson = tool_list_to_json(this->registered_tools);
+            try {
+                const json tools_def = json::parse(toolsJson.dump());
+                this->parser_params.tools = chat_parse_tools_oaicompat(tools_def);
+            } catch (const std::exception &e) {
+                fprintf(stderr, "failed to parse tools JSON: %s\n", e.what());
+            }
+        }
 
         this->conversation_history.push_back(this->system_message);
         this->conversation_history.push_back(userMessage);
@@ -63,7 +67,8 @@ namespace synthorcha {
         }
 
         const ChatMessage userMessage = {ChatRole::User, prompt, ""};
-        const std::string formattedPrompt = chat_message_format_single(this->parser_params, this->conversation_history, userMessage);
+        const std::string formattedPrompt = chat_message_format_single(this->parser_params, this->conversation_history,
+                                                                       userMessage);
         return message_impl(formattedPrompt);
     }
 
@@ -76,7 +81,8 @@ namespace synthorcha {
         // tokenize the prompt
         const int n_prompt_tokens = -llama_tokenize(vocab, prompt.c_str(), prompt.size(), nullptr, 0, is_first, true);
         std::vector<llama_token> prompt_tokens(n_prompt_tokens);
-        if (llama_tokenize(vocab, prompt.c_str(), prompt.size(), prompt_tokens.data(), prompt_tokens.size(), is_first, true) < 0) {
+        if (llama_tokenize(vocab, prompt.c_str(), prompt.size(), prompt_tokens.data(), prompt_tokens.size(), is_first,
+                           true) < 0) {
             throw AgentGenerationException("Failed to tokenize the prompt");
         }
 
@@ -86,8 +92,12 @@ namespace synthorcha {
         while (true) {
             // check if we have enough space in the context to evaluate this batch
             const int n_ctx = llama_n_ctx(context);
-            if (const int n_ctx_used = llama_memory_seq_pos_max(llama_get_memory(context), 0) + 1; n_ctx_used + batch.n_tokens > n_ctx) {
-                throw AgentGenerationException("Context window exceeded: used " + std::to_string(n_ctx_used) + " tokens, batch has " + std::to_string(batch.n_tokens) + " tokens, but context window is only " + std::to_string(n_ctx) + " tokens");
+            if (const int n_ctx_used = llama_memory_seq_pos_max(llama_get_memory(context), 0) + 1;
+                n_ctx_used + batch.n_tokens > n_ctx) {
+                throw AgentGenerationException(
+                    "Context window exceeded: used " + std::to_string(n_ctx_used) + " tokens, batch has " +
+                    std::to_string(batch.n_tokens) + " tokens, but context window is only " + std::to_string(n_ctx) +
+                    " tokens");
             }
 
             if (const int ret = llama_decode(context, batch); ret != 0) {
@@ -139,13 +149,28 @@ namespace synthorcha {
 
             try {
                 // Let llama.cpp's chat parser interpret tool calls / reasoning from the raw response
-                assistant_msg = chat_message_parse(response, false, this->parser_params);
+                assistant_msg = chat_message_parse(response);
             } catch (const std::exception &e) {
                 fprintf(stderr, "failed to parse assistant response, falling back to raw content: %s\n", e.what());
                 assistant_msg.content = response;
             }
 
             this->conversation_history.push_back(assistant_msg);
+
+            if (!assistant_msg.toolCalls.empty()) {
+                std::optional<ChatMessage> toolResponse;
+                for (const auto &toolCall: assistant_msg.toolCalls) {
+                    toolResponse = message_tool(toolCall);
+                    if (toolResponse) {
+                        this->conversation_history.push_back(*toolResponse);
+                    } else {
+                        fprintf(stderr, "Tool call failed for tool '%s' with arguments '%s'\n", toolCall.name.c_str(),
+                                toolCall.arguments.c_str());
+                    }
+                }
+
+                return *toolResponse;
+            }
 
             return assistant_msg;
         } catch (const AgentGenerationException &e) {
@@ -154,29 +179,21 @@ namespace synthorcha {
         }
     }
 
-    // std::optional<ChatMessage> Agent::message_tool(const common_chat_tool_call &call) {
-    //     const auto tool = getToolManager()->getTool(call.name);
-    //     if (!tool) {
-    //         throw std::runtime_error("Tool not found: " + call.name);
-    //     }
-    //
-    //     // Execute the tool and capture its output as the content of the tool response message
-    //     ChatMessage toolResponse;
-    //     toolResponse.role = "tool";
-    //     toolResponse.content = tool->execute(json::parse(call.arguments));
-    //
-    //     this->inputs.add_generation_prompt = false;
-    //     std::string fmt_past_msg = common_chat_templates_apply(this->chat_templates.get(), this->inputs).prompt;
-    //
-    //     // format chat with new_msg
-    //     this->inputs.messages.push_back(toolResponse);
-    //
-    //     this->inputs.add_generation_prompt = true;
-    //     auto fmt_new_msg = common_chat_templates_apply(this->chat_templates.get(), this->inputs).prompt;
-    //
-    //     // get the diff part
-    //     const std::string formattedPrompt = fmt_new_msg.substr(fmt_past_msg.size(), fmt_new_msg.size() - fmt_past_msg.size());
-    //
-    //     return message_impl(formattedPrompt);
-    // }
+    std::optional<ChatMessage> Agent::message_tool(const ChatToolCall &call) {
+        const auto tool = getToolManager()->getTool(call.name);
+        if (!tool) {
+            throw std::runtime_error("Tool not found: " + call.name);
+        }
+
+        // Execute the tool and capture its output as the content of the tool response message
+        ChatMessage toolResponse = {
+            .role = ChatRole::Tool,
+            .content = tool->execute(json::parse(call.arguments)),
+            .reasoning = ""
+        };
+
+        const std::string formattedPrompt = chat_message_format_single(this->parser_params, this->conversation_history,
+                                                                       toolResponse);
+        return message_impl(formattedPrompt);
+    }
 }
