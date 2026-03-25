@@ -1,5 +1,7 @@
 #include "sandbox.h"
 
+#include <iostream>
+
 namespace fs = std::filesystem;
 
 namespace synthorcha {
@@ -56,6 +58,14 @@ namespace synthorcha {
         }
 
         fs::permissions(this->working_directory.path, fs::perms::owner_all | fs::perms::group_all | fs::perms::others_all);
+    }
+
+    void DirectoryBasedSandbox::cleanup() {
+        try {
+            fs::remove_all(this->working_directory.path);
+        } catch (const std::exception &e) {
+            std::cerr << "Warning: failed to clean up sandbox working directory: " << e.what() << std::endl;
+        }
     }
 
     std::string DirectoryBasedSandbox::get_system_message_prefix() const {

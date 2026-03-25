@@ -87,12 +87,13 @@ namespace synthorcha {
     };
 
     class DirectoryBasedSandbox : public Sandbox {
+        bool persistent;
     public:
-        explicit DirectoryBasedSandbox(const std::string& path, const bool read_only = true) : Sandbox(path, read_only) {
+        explicit DirectoryBasedSandbox(const std::string& path, const bool read_only = true, const bool persistent = false) : Sandbox(path, read_only), persistent(persistent) {
         }
         ~DirectoryBasedSandbox() override = default;
         void initialize() override;
-        void cleanup() override {}
+        void cleanup() override;
 
         std::string get_system_message_prefix() const override;
     };

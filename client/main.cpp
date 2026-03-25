@@ -127,6 +127,7 @@ int main(const int argc, char ** argv) {
         printf("\033[34m%s\033[0m\n", response ? response->content.c_str() : "[no response]");
     }
 
+    sandbox->cleanup();
     synthorcha::unload_model_manager();
 
     return 0;
