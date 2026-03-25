@@ -37,7 +37,7 @@ namespace synthorcha {
     }
 
     std::string
-    chat_message_format_batch(const ChatParameters &parameters, std::vector<ChatMessage> &messages) {
+    chat_message_format_batch(const ChatParameters &parameters, const std::vector<ChatMessage> &messages) {
         std::ostringstream formatted;
         size_t index = 0;
         for (const auto &[role, content, reasoning, tools]: messages) {

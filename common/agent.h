@@ -67,6 +67,22 @@ namespace synthorcha {
          */
         std::optional<ChatMessage> prompt(const std::string &prompt);
 
+        const ChatMessage &get_system_message() const {
+            return system_message;
+        }
+
+        const std::vector<ChatMessage> &get_conversation_history() const {
+            return conversation_history;
+        }
+
+        const std::vector<std::shared_ptr<Tool> > &get_registered_tools() const {
+            return registered_tools;
+        }
+
+        const ChatParameters &get_parser_params() const {
+            return parser_params;
+        }
+
     private:
         std::optional<ChatMessage> prompt_system(const std::string &prompt);
 

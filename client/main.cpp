@@ -8,6 +8,7 @@
 #include "agent.h"
 #include "model.h"
 #include "tool.h"
+#include "tools/file.hpp"
 #include "tools/weather.hpp"
 
 static void print_usage(int, char ** argv) {
@@ -90,6 +91,7 @@ int main(const int argc, char ** argv) {
     // load default tools
     synthorcha::ToolManager *tool_manager = synthorcha::getToolManager();
     tool_manager->registerTool(std::make_shared<synthorcha::WeatherTool>());
+    tool_manager->registerTool(std::make_shared<synthorcha::BasicFileOperation>());
 
     // initialize the model
     synthorcha::Agent chat(model_path, ngl, n_ctx);
@@ -112,6 +114,12 @@ int main(const int argc, char ** argv) {
 
         std::optional<synthorcha::ChatMessage> response;
         response = chat.prompt(user);
+
+        std::string fullHistory = synthorcha::chat_message_format_batch(chat.get_parser_params(), chat.get_conversation_history());
+
+        printf("\033[33m--- Conversation History ---\033[0m\n");
+        printf("%s\n", fullHistory.c_str());
+        printf("\033[33m--- End of Conversation History ---\033[0m\n");
         printf("\033[34m%s\033[0m\n", response ? response->content.c_str() : "[no response]");
     }
 

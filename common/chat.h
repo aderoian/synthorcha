@@ -80,7 +80,7 @@ namespace synthorcha {
      * - chat_message_format_batch: Formats a vector of ChatMessage objects into a single string, with each message separated by a newline.
      * - chat_message_format_single: Formats a vector of ChatMessage objects into a single string, concatenating all messages together without newlines.
      */
-    std::string chat_message_format_batch(const ChatParameters &parameters, std::vector<ChatMessage> &messages);
+    std::string chat_message_format_batch(const ChatParameters &parameters, const std::vector<ChatMessage> &messages);
 
     std::string chat_message_format_single(const ChatParameters &parameters, std::vector<ChatMessage> &messages,
                                            const ChatMessage &newMessage);
