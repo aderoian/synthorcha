@@ -3,12 +3,15 @@
 #include <cstring>
 #include <iostream>
 #include <string>
+#include <memory>
+#include <optional>
 
 #include "llama.h"
 #include "agent.h"
 #include "model.h"
 #include "tool.h"
 #include "tools/file.hpp"
+#include "tools/patch.hpp"
 #include "tools/weather.hpp"
 
 static void print_usage(int, char ** argv) {
@@ -92,10 +95,12 @@ int main(const int argc, char ** argv) {
     synthorcha::ToolManager *tool_manager = synthorcha::getToolManager();
     tool_manager->registerTool(std::make_shared<synthorcha::WeatherTool>());
     tool_manager->registerTool(std::make_shared<synthorcha::BasicFileOperation>());
+    tool_manager->registerTool(std::make_shared<synthorcha::ApplyUnifiedDiffTool>());
 
     // initialize sandbox
     std::shared_ptr<synthorcha::DirectoryBasedSandbox> sandbox = std::make_shared<synthorcha::DirectoryBasedSandbox>("./sandbox", false);
     sandbox->register_tool(tool_manager->getTool("file_operation"));
+    sandbox->register_tool(tool_manager->getTool("apply_unified_diff"));
 
     // initialize the model
     synthorcha::SandboxedAgent chat(model_path, ngl, n_ctx, sandbox);

@@ -1,6 +1,14 @@
 # IDE Files
 .idea/
 .vscode/
+.cursor/
+.cache/
+
+# Build
+build/
+cmake-build-*/
+out/
+tmp/
 
 # Python cache
 __pycache__/
@@ -14,3 +22,4 @@ venv/
 
 # Runtime files
 models/
+sandbox/
